@@ -184,6 +184,95 @@ status_t TextureManager::initEglImage(Image* pImage,
     return err;
 }
 
+static uint16_t* convertNv21ToRgb565(const GGLSurface& t)
+{
+    static uint8_t s_clamp[1024];
+    static bool s_clamp_init = false;
+    if (!s_clamp_init) {
+        for (int i = 0; i < 1024; i++) {
+            int v = i - 384;
+            s_clamp[i] = (v < 0) ? 0 : ((v > 255) ? 255 : (uint8_t)v);
+        }
+        s_clamp_init = true;
+    }
+
+    static uint16_t* s_buf = NULL;
+    static size_t s_buf_cap = 0;
+    size_t needed = (size_t)t.width * t.height * sizeof(uint16_t);
+    if (needed == 0 || !t.data) return NULL;
+    if (needed > s_buf_cap) {
+        uint16_t* nb = (uint16_t*)realloc(s_buf, needed);
+        if (!nb) return NULL;
+        s_buf = nb;
+        s_buf_cap = needed;
+    }
+
+    const uint32_t w = t.width;
+    const uint32_t h = t.height;
+    const uint32_t stride = (t.stride > 0) ? (uint32_t)t.stride : w;
+    const uint32_t vstride = (t.vstride > 0) ? (uint32_t)t.vstride : h;
+    static uint8_t* s_cached_src = NULL;
+    static size_t s_cached_cap = 0;
+    size_t src_bytes = (size_t)stride * vstride + (size_t)stride * ((h + 1) >> 1);
+    if (src_bytes > s_cached_cap) {
+        uint8_t* nsrc = (uint8_t*)realloc(s_cached_src, src_bytes);
+        if (nsrc) {
+            s_cached_src = nsrc;
+            s_cached_cap = src_bytes;
+        }
+    }
+    const uint8_t* yPlane = (const uint8_t*)t.data;
+    if (s_cached_src && s_cached_cap >= src_bytes) {
+        memcpy(s_cached_src, t.data, src_bytes);
+        yPlane = s_cached_src;
+    }
+    const uint8_t* vuPlane = yPlane + (size_t)stride * vstride;
+    const uint8_t* clamp = s_clamp + 384;
+
+    for (uint32_t y = 0; y < h; y += 2) {
+        const uint8_t* yRow0 = yPlane + (size_t)y * stride;
+        const uint8_t* yRow1 = (y + 1 < h) ? (yRow0 + stride) : yRow0;
+        const uint8_t* vuRow = vuPlane + (size_t)(y >> 1) * stride;
+        uint16_t* dst0 = s_buf + (size_t)y * w;
+        uint16_t* dst1 = (y + 1 < h) ? (dst0 + w) : NULL;
+
+        for (uint32_t x = 0; x < w; x += 2) {
+            int v = (int)vuRow[x] - 128;
+            int u = (int)vuRow[x + 1] - 128;
+            int r_uv = 409 * v;
+            int g_uv = -100 * u - 208 * v;
+            int b_uv = 516 * u;
+
+            int c00 = 298 * ((int)yRow0[x] - 16) + 128;
+            dst0[x] = ((clamp[(c00 + r_uv) >> 8] & 0xF8) << 8) |
+                      ((clamp[(c00 + g_uv) >> 8] & 0xFC) << 3) |
+                      (clamp[(c00 + b_uv) >> 8] >> 3);
+
+            if (x + 1 < w) {
+                int c01 = 298 * ((int)yRow0[x + 1] - 16) + 128;
+                dst0[x + 1] = ((clamp[(c01 + r_uv) >> 8] & 0xF8) << 8) |
+                              ((clamp[(c01 + g_uv) >> 8] & 0xFC) << 3) |
+                              (clamp[(c01 + b_uv) >> 8] >> 3);
+            }
+
+            if (dst1) {
+                int c10 = 298 * ((int)yRow1[x] - 16) + 128;
+                dst1[x] = ((clamp[(c10 + r_uv) >> 8] & 0xF8) << 8) |
+                          ((clamp[(c10 + g_uv) >> 8] & 0xFC) << 3) |
+                          (clamp[(c10 + b_uv) >> 8] >> 3);
+
+                if (x + 1 < w) {
+                    int c11 = 298 * ((int)yRow1[x + 1] - 16) + 128;
+                    dst1[x + 1] = ((clamp[(c11 + r_uv) >> 8] & 0xF8) << 8) |
+                                  ((clamp[(c11 + g_uv) >> 8] & 0xFC) << 3) |
+                                  (clamp[(c11 + b_uv) >> 8] >> 3);
+                }
+            }
+        }
+    }
+    return s_buf;
+}
+
 status_t TextureManager::loadTexture(Texture* texture,
         const Region& dirty, const GGLSurface& t)
 {
@@ -239,6 +328,11 @@ status_t TextureManager::loadTexture(Texture* texture,
         texture->hScale = 1.0f;
     }
 
+    uint16_t* nv21Rgb565 = NULL;
+    if (t.format == HAL_PIXEL_FORMAT_YCrCb_420_SP) {
+        nv21Rgb565 = convertNv21ToRgb565(t);
+    }
+
     Rect bounds(dirty.bounds());
     GLvoid* data = 0;
     if (texture->width != t.width || texture->height != t.height) {
@@ -247,14 +341,21 @@ status_t TextureManager::loadTexture(Texture* texture,
 
         // texture size changed, we need to create a new one
         bounds.set(Rect(t.width, t.height));
-        if (t.width  == texture->potWidth &&
+        if (nv21Rgb565) {
+            if (t.width == texture->potWidth && t.height == texture->potHeight) {
+                data = nv21Rgb565;
+            }
+        } else if (t.width  == texture->potWidth &&
             t.height == texture->potHeight &&
             t.width  == (uint32_t)t.stride) {
             // we can do it one pass only if width == stride
             data = t.data;
         }
 
-        if (t.format == HAL_PIXEL_FORMAT_RGB_565) {
+        if (t.format == HAL_PIXEL_FORMAT_RGB_565 || nv21Rgb565) {
+            if (nv21Rgb565) {
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+            }
             glTexImage2D(GL_TEXTURE_2D, 0,
                     GL_RGB, texture->potWidth, texture->potHeight, 0,
                     GL_RGB, GL_UNSIGNED_SHORT_5_6_5, data);
@@ -283,6 +384,12 @@ status_t TextureManager::loadTexture(Texture* texture,
         GLenum glType = GL_UNSIGNED_SHORT_5_6_5;
         size_t bpp = 2;
 
+        if (nv21Rgb565) {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 2);
+            glTexSubImage2D(GL_TEXTURE_2D, 0,
+                    0, 0, t.width, t.height,
+                    GL_RGB, GL_UNSIGNED_SHORT_5_6_5, nv21Rgb565);
+        } else {
         if (t.format == HAL_PIXEL_FORMAT_RGB_565) {
             glFmt = GL_RGB;
             glType = GL_UNSIGNED_SHORT_5_6_5;
@@ -327,6 +434,7 @@ status_t TextureManager::loadTexture(Texture* texture,
                             glFmt, glType, src + y * strideBytes);
                 }
             }
+        }
         }
     }
     GLenum glErr = glGetError();
