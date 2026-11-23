@@ -180,8 +180,8 @@ status_t M4vH263Encoder::initCheck(const sp<MetaData>& meta) {
     }
 
     mEncParams->numIntraMB = 0;
-    mEncParams->sceneDetect = PV_ON;
-    mEncParams->searchRange = 16;
+    mEncParams->sceneDetect = PV_OFF;
+    mEncParams->searchRange = 8;
     mEncParams->mv8x8Enable = PV_OFF;
     mEncParams->gobHeaderInterval = 0;
     mEncParams->useACPred = PV_ON;

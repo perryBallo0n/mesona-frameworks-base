@@ -23,9 +23,10 @@ LOCAL_SRC_FILES := \
 
 
 LOCAL_MODULE := libstagefright_m4vh263enc
+LOCAL_ARM_MODE := arm
 
 LOCAL_CFLAGS := \
-    -DBX_RC \
+    -O3 -DBX_RC \
     -DOSCL_IMPORT_REF= -DOSCL_UNUSED_ARG= -DOSCL_EXPORT_REF=
 
 LOCAL_C_INCLUDES := \
