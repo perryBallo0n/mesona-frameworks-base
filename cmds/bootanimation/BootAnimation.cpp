@@ -59,6 +59,7 @@ BootAnimation::BootAnimation() : Thread(false)
 }
 
 BootAnimation::~BootAnimation() {
+    mSession->dispose();
 }
 
 void BootAnimation::onFirstRef() {
@@ -156,9 +157,10 @@ status_t BootAnimation::initTexture(void* buffer, size_t len)
     const int w = bitmap.width();
     const int h = bitmap.height();
     const void* p = bitmap.getPixels();
-
-    LOGI("BootAnimation initTexture: len=%u, decodeSuccess=%d, w=%d, h=%d, cfg=%d, p=%p",
-         len, (int)success, w, h, (int)bitmap.getConfig(), p);
+    if (!success || !p) {
+        LOGW("BootAnimation initTexture failed: len=%u", len);
+        return BAD_VALUE;
+    }
 
     GLint crop[4] = { 0, h, w, -h };
     int tw = 1 << (31 - __builtin_clz(w));
@@ -501,9 +503,11 @@ bool BootAnimation::movie()
                 nsecs_t now = systemTime();
                 nsecs_t delay = frameDuration - (now - lastFrame);
                 lastFrame = now;
-                long wait = ns2us(frameDuration);
-                if (wait > 0)
+                long wait = ns2us(delay);
+                if (wait > 0) {
                     usleep(wait);
+                    lastFrame = systemTime();
+                }
             }
             usleep(part.pause * ns2us(frameDuration));
         }

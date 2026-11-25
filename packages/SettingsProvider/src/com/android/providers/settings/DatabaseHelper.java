@@ -1073,6 +1073,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             loadBooleanSetting(stmt, Settings.System.NOTIFICATIONS_USE_RING_VOLUME,
                     R.bool.def_notifications_use_ring_volume);
 
+            // Keep Wi-Fi connected on sleep to avoid DORMANT/UnknownHostException disconnects
+            loadSetting(stmt, Settings.System.WIFI_SLEEP_POLICY,
+                    Settings.System.WIFI_SLEEP_POLICY_NEVER);
+
         } finally {
             if (stmt != null) stmt.close();
         }
