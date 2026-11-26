@@ -332,6 +332,7 @@ void DisplayHardware::flip(const Region& dirty) const
     
     mPageFlipCount++;
     eglSwapBuffers(dpy, surface);
+    // compositionComplete() already flushed before flip(); avoid double-stalling the GPU/MDP pipeline.
     checkEGLErrors("eglSwapBuffers");
 
     // for debugging
